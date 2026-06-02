@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D 粒子系统 - 手势控制</title>
+<style>
+  :root {
+    --bg: #0a0a14;
+    --panel-bg: rgba(16, 16, 30, 0.85);
+    --text: #e0e0e0;
+    --accent: #4a9eff;
+    --accent2: #ff6b9d;
+    --border: rgba(255,255,255,0.08);
+    --radius: 14px;
+    --transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #canvas-container {
+    position: fixed; inset: 0;
+    z-index: 1;
+  }
+  #canvas-container canvas { display: block; }
+
+  /* 摄像头预览 */
+  #camera-preview {
+    position: fixed;
+    bottom: 24px; right: 24px;
+    width: 140px; height: 105px;
+    border-radius: 12px;
+    overflow: hidden;
+    z-index: 10;
+    border: 2px solid rgba(255,255,255,0.15);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    transform: scaleX(-1);
+    opacity: 0;
+    transition: opacity 0.5s;
+    background: #000;
+  }
+  #camera-preview.active { opacity: 1; }
+  #camera-preview video {
+    width: 100%; height: 100%;
+    object-fit: cover;
+  }
+
+  /* 手势状态指示器 */
+  #gesture-indicator {
+    position: fixed;
+    bottom: 140px; right: 28px;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: rgba(255,255,255,0.6);
+    letter-spacing: 0.5px;
+  }
+  #gesture-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #ff4444;
+    transition: background var(--transition);
+  }
+  #gesture-dot.active { background: #44ff44; box-shadow: 0 0 8px #44ff44; }
+
+  /* 控制面板 */
+  #ui-panel {
+    position: fixed;
+    left: 24px; top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    background: var(--panel-bg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 180px;
+    box-shadow: 0 12px 48px rgba(0,0,0,0.4);
+  }
+
+  #ui-panel h3 {
+    color: rgba(255,255,255,0.5);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    text-align: center;
+  }
+
+  .shape-btns {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .shape-btn {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.06);
+    color: rgba(255,255,255,0.7);
+    padding: 10px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+    transition: all var(--transition);
+    text-align: center;
+    outline: none;
+    font-family: inherit;
+  }
+  .shape-btn:hover {
+    background: rgba(255,255,255,0.08);
+    color: #fff;
+    border-color: rgba(255,255,255,0.15);
+  }
+  .shape-btn.active {
+    background: rgba(74,158,255,0.2);
+    border-color: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 20px rgba(74,158,255,0.15);
+  }
+  .shape-btn .icon {
+    display: block;
+    font-size: 20px;
+    margin-bottom: 2px;
+  }
+
+  .color-section {
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .color-section label {
+    color: rgba(255,255,255,0.5);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    text-align: center;
+  }
+  #color-picker {
+    -webkit-appearance: none;
+    width: 100%; height: 36px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.1);
+    cursor: pointer;
+    background: transparent;
+    padding: 2px;
+  }
+  #color-picker::-webkit-color-swatch-wrapper { padding: 0; }
+  #color-picker::-webkit-color-swatch {
+    border-radius: 8px; border: none;
+  }
+
+  .color-presets {
+    display: flex; gap: 6px; justify-content: center; flex-wrap: wrap;
+  }
+  .color-dot {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: all var(--transition);
+  }
+  .color-dot:hover { transform: scale(1.2); border-color: #fff; }
+
+  /* 全屏按钮 */
+  #fullscreen-btn {
+    position: fixed;
+    top: 24px; right: 24px;
+    z-index: 10;
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    background: var(--panel-bg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    color: rgba(255,255,255,0.6);
+    cursor: pointer;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all var(--transition);
+  }
+  #fullscreen-btn:hover {
+    color: #fff;
+    border-color: rgba(255,255,255,0.3);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+  }
+
+  /* 提示信息 */
+  #tooltip {
+    position: fixed;
+    bottom: 24px; left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    color: rgba(255,255,255,0.4);
+    font-size: 12px;
+    letter-spacing: 0.5px;
+    text-align: center;
+    transition: opacity 0.5s;
+  }
+
+  /* 响应式 */
+  @media (max-width: 768px) {
+    #ui-panel {
+      left: 8px; padding: 14px 12px; gap: 10px;
+      min-width: 150px; border-radius: 10px;
+    }
+    .shape-btn { padding: 8px 10px; font-size: 11px; }
+    .shape-btn .icon { font-size: 16px; }
+    #camera-preview { width: 100px; height: 75px; bottom: 12px; right: 12px; }
+    #fullscreen-btn { top: 12px; right: 12px; width: 34px; height: 34px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<button id="fullscreen-btn" title="全屏">
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+    <path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3"/>
+  </svg>
+</button>
+
+<div id="camera-preview">
+  <video id="webcam-video" autoplay playsinline></video>
+</div>
+
+<div id="gesture-indicator">
+  <div id="gesture-dot"></div>
+  <span id="gesture-text">等待手势…</span>
+</div>
+
+<div id="ui-panel">
+  <h3>粒子模型</h3>
+  <div class="shape-btns">
+    <button class="shape-btn active" data-shape="saturn">
+      <span class="icon">🪐</span>土星环
+    </button>
+    <button class="shape-btn" data-shape="sphere">
+      <span class="icon">🌐</span>圆球体
+    </button>
+    <button class="shape-btn" data-shape="volcano">
+      <span class="icon">🌋</span>山脉烟花
+    </button>
+  </div>
+
+  <div class="color-section">
+    <label>粒子颜色</label>
+    <input type="color" id="color-picker" value="#4a9eff">
+    <div class="color-presets">
+      <span class="color-dot" data-color="#4a9eff" style="background:#4a9eff"></span>
+      <span class="color-dot" data-color="#ff6b9d" style="background:#ff6b9d"></span>
+      <span class="color-dot" data-color="#ffd93d" style="background:#ffd93d"></span>
+      <span class="color-dot" data-color="#6bff8e" style="background:#6bff8e"></span>
+      <span class="color-dot" data-color="#c44dff" style="background:#c44dff"></span>
+      <span class="color-dot" data-color="#ff8c42" style="background:#ff8c42"></span>
+    </div>
+  </div>
+</div>
+
+<div id="tooltip">张开 / 合拢手掌 控制粒子缩放扩散</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+
+<script>
+(function() {
+  // ============ 常量 ============
+  const PARTICLE_COUNT = 12000;
+  const STATIC_COUNT = 7500;
+  const DYNAMIC_COUNT = 4500;
+
+  // ============ DOM 元素 ============
+  const container = document.getElementById('canvas-container');
+  const cameraPreview = document.getElementById('camera-preview');
+  const webcamVideo = document.getElementById('webcam-video');
+  const gestureDot = document.getElementById('gesture-dot');
+  const gestureText = document.getElementById('gesture-text');
+  const tooltip = document.getElementById('tooltip');
+  const colorPicker = document.getElementById('color-picker');
+  const fullscreenBtn = document.getElementById('fullscreen-btn');
+  const shapeBtns = document.querySelectorAll('.shape-btn');
+  const colorDots = document.querySelectorAll('.color-dot');
+
+  // ============ 状态 ============
+  let currentShape = 'saturn';
+  let targetScale = 1.0;
+  let currentScale = 1.0;
+  let targetSpread = 0.0;
+  let currentSpread = 0.0;
+  let mainColor = new THREE.Color('#4a9eff');
+  let prevMainColor = new THREE.Color('#4a9eff');
+  let displayColor = new THREE.Color('#4a9eff');
+  let colorLerp = 1.0;
+  let morphProgress = 1.0;
+  let handOpenness = 0.5;
+  let smoothOpenness = 0.5;
+  let handDetected = false;
+  let handLostTimer = 0;
+  let breathPhase = 0;
+  let groupRotationY = 0;
+  let time = 0;
+
+  // ============ Three.js 初始化 ============
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 30);
+  camera.position.set(0, 0.3, 5.5);
+  camera.lookAt(0, 0, 0);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x08081a);
+  container.appendChild(renderer.domElement);
+
+  // 背景星空
+  const starsGeo = new THREE.BufferGeometry();
+  const starsCount = 600;
+  const starsPos = new Float32Array(starsCount * 3);
+  for (let i = 0; i < starsCount; i++) {
+    starsPos[i*3] = (Math.random() - 0.5) * 16;
+    starsPos[i*3+1] = (Math.random() - 0.5) * 10;
+    starsPos[i*3+2] = (Math.random() - 0.5) * 8 - 3;
+  }
+  starsGeo.setAttribute('position', new THREE.BufferAttribute(starsPos, 3));
+  const starsMat = new THREE.PointsMaterial({
+    size: 0.012, color: 0xffffff,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+    transparent: true, opacity: 0.5
+  });
+  const stars = new THREE.Points(starsGeo, starsMat);
+  scene.add(stars);
+
+  // 粒子纹理
+  function createParticleTexture(innerColor, outerColor) {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const half = size / 2;
+    const gradient = ctx.createRadialGradient(half, half, 0, half, half, half);
+    gradient.addColorStop(0, innerColor || 'rgba(255,255,255,1)');
+    gradient.addColorStop(0.06, 'rgba(255,255,255,0.95)');
+    gradient.addColorStop(0.18, 'rgba(255,255,255,0.7)');
+    gradient.addColorStop(0.4, 'rgba(255,255,255,0.25)');
+    gradient.addColorStop(0.7, 'rgba(255,255,255,0.04)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const particleTexture = createParticleTexture();
+
+  // 粒子几何体
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(PARTICLE_COUNT * 3);
+  const colors = new Float32Array(PARTICLE_COUNT * 3);
+  const basePositions = new Float32Array(PARTICLE_COUNT * 3);
+  const morphFrom = new Float32Array(PARTICLE_COUNT * 3);
+  const velocities = new Float32Array(PARTICLE_COUNT * 3);
+  const lifetimes = new Float32Array(PARTICLE_COUNT);
+  const maxLifetimes = new Float32Array(PARTICLE_COUNT);
+  const jitterDirs = new Float32Array(PARTICLE_COUNT * 3);
+
+  // 预计算随机抖动方向
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    jitterDirs[i*3] = Math.sin(phi) * Math.cos(theta);
+    jitterDirs[i*3+1] = Math.sin(phi) * Math.sin(theta);
+    jitterDirs[i*3+2] = Math.cos(phi);
+  }
+
+  // 预计算每个粒子的颜色偏移(稳定不闪烁)
+  const hueShifts = new Float32Array(PARTICLE_COUNT);
+  const satShifts = new Float32Array(PARTICLE_COUNT);
+  const lightShifts = new Float32Array(PARTICLE_COUNT);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    hueShifts[i] = (Math.random() - 0.5) * 0.06;
+    satShifts[i] = (Math.random() - 0.5) * 0.2;
+    lightShifts[i] = (Math.random() - 0.5) * 0.25;
+  }
+
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const material = new THREE.PointsMaterial({
+    size: 0.055,
+    map: particleTexture,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.85,
+    sizeAttenuation: true,
+  });
+
+  const points = new THREE.Points(geometry, material);
+  const particleGroup = new THREE.Group();
+  particleGroup.add(points);
+  scene.add(particleGroup);
+
+  // 中心光晕
+  const glowGeo = new THREE.SphereGeometry(0.15, 32, 32);
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x4a9eff, transparent: true, opacity: 0.3, depthWrite: false });
+  const glowSphere = new THREE.Mesh(glowGeo, glowMat);
+  scene.add(glowSphere);
+
+  // ============ 形状生成 ============
+  function generateShape(shape) {
+    if (shape === 'saturn') generateSaturn();
+    else if (shape === 'sphere') generateSphere();
+    else if (shape === 'volcano') generateVolcano();
+  }
+
+  function generateSaturn() {
+    const sphereCount = 5000;
+    const ringCount = PARTICLE_COUNT - sphereCount;
+
+    // 核心球体
+    for (let i = 0; i < sphereCount; i++) {
+      const phi = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      const r = 1.1 * (0.8 + Math.random() * 0.2);
+      // 略微扁球
+      const flatten = 0.85;
+      basePositions[i*3] = Math.sin(phi) * Math.cos(theta) * r;
+      basePositions[i*3+1] = Math.sin(phi) * Math.sin(theta) * r * flatten;
+      basePositions[i*3+2] = Math.cos(phi) * r;
+    }
+
+    // 环
+    for (let i = sphereCount; i < PARTICLE_COUNT; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const r = 1.6 + Math.random() * 1.6;
+      const y = (Math.random() - 0.5) * 0.12;
+      // 环密度向中间集中
+      const densityFactor = 1 - Math.abs(r - 2.4) / 0.8;
+      if (Math.random() > Math.max(0.3, densityFactor)) {
+        const altAngle = Math.random() * Math.PI * 2;
+        const altR = 1.6 + Math.random() * 1.6;
+        basePositions[i*3] = Math.cos(altAngle) * altR;
+        basePositions[i*3+1] = (Math.random() - 0.5) * 0.12;
+        basePositions[i*3+2] = Math.sin(altAngle) * altR;
+      } else {
+        basePositions[i*3] = Math.cos(angle) * r;
+        basePositions[i*3+1] = y;
+        basePositions[i*3+2] = Math.sin(angle) * r;
+      }
+    }
+  }
+
+  function generateSphere() {
+    // Fibonacci 球体分布 + 体积填充
+    const phi_golden = Math.PI * (3 - Math.sqrt(5));
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      if (i < PARTICLE_COUNT * 0.65) {
+        // 表面 Fibonacci 分布
+        const y = 1 - (i / (PARTICLE_COUNT * 0.65)) * 2;
+        const radiusAtY = Math.sqrt(1 - y * y);
+        const theta = phi_golden * i;
+        const r = 1.9 * (0.92 + Math.random() * 0.08);
+        basePositions[i*3] = Math.cos(theta) * radiusAtY * r;
+        basePositions[i*3+1] = y * r;
+        basePositions[i*3+2] = Math.sin(theta) * radiusAtY * r;
+      } else {
+        // 内部体积填充
+        const phi = Math.acos(2 * Math.random() - 1);
+        const theta = Math.random() * Math.PI * 2;
+        const r = 1.8 * Math.cbrt(Math.random());
+        basePositions[i*3] = Math.sin(phi) * Math.cos(theta) * r;
+        basePositions[i*3+1] = Math.sin(phi) * Math.sin(theta) * r;
+        basePositions[i*3+2] = Math.cos(phi) * r;
+      }
+    }
+  }
+
+  function generateVolcano() {
+    const bodyCount = STATIC_COUNT;
+    const peakCount = DYNAMIC_COUNT;
+    const mountainHeight = 3.0;
+    const baseRadius = 2.2;
+
+    // 山体 (锥形)
+    for (let i = 0; i < bodyCount; i++) {
+      const t = Math.random(); // 0=底部, 1=顶部
+      const r = baseRadius * (1 - t) * (0.75 + Math.random() * 0.25);
+      const angle = Math.random() * Math.PI * 2;
+      const y = t * mountainHeight - mountainHeight * 0.45;
+
+      // 表面附近
+      const surfaceBias = Math.random() < 0.7;
+      const finalR = surfaceBias ? r * (0.88 + Math.random() * 0.12) : r * Math.sqrt(Math.random());
+
+      basePositions[i*3] = Math.cos(angle) * finalR;
+      basePositions[i*3+1] = y;
+      basePositions[i*3+2] = Math.sin(angle) * finalR;
+    }
+
+    // 动态喷发粒子初始化
+    for (let i = bodyCount; i < PARTICLE_COUNT; i++) {
+      resetEruptionParticle(i, true);
+    }
+  }
+
+  function resetEruptionParticle(i, initial) {
+    const peakY = 3.0 * 0.55;
+    const spreadAngle = (Math.random() * 0.7 + 0.15) * Math.PI;
+    const azimuth = Math.random() * Math.PI * 2;
+    const speed = 1.2 + Math.random() * 3.5;
+
+    velocities[i*3] = Math.sin(spreadAngle) * Math.cos(azimuth) * speed;
+    velocities[i*3+1] = Math.cos(spreadAngle) * speed;
+    velocities[i*3+2] = Math.sin(spreadAngle) * Math.sin(azimuth) * speed;
+
+    maxLifetimes[i] = 1.2 + Math.random() * 2.8;
+    if (initial) {
+      lifetimes[i] = Math.random() * maxLifetimes[i];
+      const t = lifetimes[i] / maxLifetimes[i];
+      const px = (Math.random() - 0.5) * 0.3;
+      const py = peakY - t * 1.5;
+      const pz = (Math.random() - 0.5) * 0.3;
+      basePositions[i*3] = px;
+      basePositions[i*3+1] = py;
+      basePositions[i*3+2] = pz;
+      positions[i*3] = px;
+      positions[i*3+1] = py;
+      positions[i*3+2] = pz;
+    } else {
+      lifetimes[i] = maxLifetimes[i];
+      basePositions[i*3] = (Math.random() - 0.5) * 0.15;
+      basePositions[i*3+1] = peakY;
+      basePositions[i*3+2] = (Math.random() - 0.5) * 0.15;
+      positions[i*3] = basePositions[i*3];
+      positions[i*3+1] = basePositions[i*3+1];
+      positions[i*3+2] = basePositions[i*3+2];
+    }
+  }
+
+  // ============ 初始化 ============
+
+  function updateAllColors() {
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const col = displayColor.clone();
+      const hsl = {};
+      col.getHSL(hsl);
+      const newH = Math.max(0, Math.min(1, hsl.h + hueShifts[i]));
+      const newS = Math.max(0, Math.min(1, hsl.s + satShifts[i]));
+      const newL = Math.max(0.3, Math.min(0.9, hsl.l + lightShifts[i]));
+      col.setHSL(newH, newS, newL);
+      colors[i*3] = col.r;
+      colors[i*3+1] = col.g;
+      colors[i*3+2] = col.b;
+    }
+    geometry.attributes.color.needsUpdate = true;
+  }
+
+  // ============ 形状切换 ============
+  function switchShape(shape) {
+    if (currentShape === shape && morphProgress >= 1) return;
+    // 保存当前渲染位置作为 morph 起点
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      morphFrom[i*3] = positions[i*3];
+      morphFrom[i*3+1] = positions[i*3+1];
+      morphFrom[i*3+2] = positions[i*3+2];
+    }
+    currentShape = shape;
+    generateShape(shape);
+    morphProgress = 0;
+  }
+
+  // ============ 颜色更新 ============
+  function setColor(hex) {
+    prevMainColor.copy(mainColor);
+    mainColor.set(hex);
+    colorLerp = 0;
+    colorPicker.value = hex;
+    glowSphere.material.color.set(hex);
+  }
+
+  // ============ 手势检测 ============
+  let handsInstance = null;
+  let cameraInstance = null;
+  let mediaPipeReady = false;
+
+  async function initMediaPipe() {
+    if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+      console.warn('MediaPipe 未加载，使用自动演示模式');
+      return;
+    }
+
+    try {
+      handsInstance = new Hands({
+        locateFile: function(file) {
+          return 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + file;
+        }
+      });
+
+      handsInstance.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.5
+      });
+
+      handsInstance.onResults(function(results) {
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+          const lm = results.multiHandLandmarks[0];
+          // 计算五指张开程度：五指指尖围成的多边形周长
+          const tips = [4, 8, 12, 16, 20].map(function(idx) { return lm[idx]; });
+          let perimeter = 0;
+          for (let i = 0; i < 5; i++) {
+            const a = tips[i];
+            const b = tips[(i + 1) % 5];
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            perimeter += Math.sqrt(dx * dx + dy * dy);
+          }
+          // 归一化: 握拳 ~0.25, 完全张开 ~1.1
+          handOpenness = Math.max(0, Math.min(1, (perimeter - 0.28) / 0.75));
+          handDetected = true;
+          handLostTimer = 0;
+        } else {
+          handDetected = false;
+        }
+      });
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480, facingMode: 'user' }
+      });
+      webcamVideo.srcObject = stream;
+      await webcamVideo.play();
+
+      cameraPreview.classList.add('active');
+      gestureDot.classList.add('active');
+      gestureText.textContent = '手势已连接';
+
+      cameraInstance = new Camera(webcamVideo, {
+        onFrame: async function() {
+          if (handsInstance) {
+            await handsInstance.send({ image: webcamVideo });
+          }
+        },
+        width: 640,
+        height: 480
+      });
+      cameraInstance.start();
+      mediaPipeReady = true;
+      tooltip.textContent = '张开手掌 → 粒子扩散 ｜ 合拢手掌 → 粒子收缩';
+
+    } catch (e) {
+      console.warn('摄像头初始化失败:', e.message);
+      gestureText.textContent = '摄像头不可用 - 自动演示';
+      tooltip.textContent = '鼠标滚轮控制缩放 ｜ 自动呼吸动画';
+    }
+  }
+
+  // ============ 事件处理 ============
+  // 形状按钮
+  shapeBtns.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      shapeBtns.forEach(function(b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      switchShape(btn.dataset.shape);
+    });
+  });
+
+  // 颜色选择器
+  colorPicker.addEventListener('input', function() {
+    setColor(colorPicker.value);
+  });
+
+  // 预设颜色
+  colorDots.forEach(function(dot) {
+    dot.addEventListener('click', function() {
+      setColor(dot.dataset.color);
+    });
+  });
+
+  // 全屏
+  fullscreenBtn.addEventListener('click', function() {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  });
+
+  // 鼠标滚轮手动控制
+  window.addEventListener('wheel', function(e) {
+    if (!handDetected) {
+      targetScale = Math.max(0.4, Math.min(2.2, targetScale - e.deltaY * 0.002));
+      targetSpread = Math.max(0, Math.min(1, targetSpread - e.deltaY * 0.001));
+    }
+  }, { passive: true });
+
+  // 键盘快捷键
+  window.addEventListener('keydown', function(e) {
+    switch(e.key.toLowerCase()) {
+      case '1':
+        shapeBtns[0].click();
+        break;
+      case '2':
+        shapeBtns[1].click();
+        break;
+      case '3':
+        shapeBtns[2].click();
+        break;
+      case 'f':
+        fullscreenBtn.click();
+        break;
+    }
+  });
+
+  // 窗口大小调整
+  window.addEventListener('resize', function() {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+
+  // ============ 动画循环 ============
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const dt = Math.min(clock.getDelta(), 0.1);
+    time += dt;
+
+    // === 手势平滑 ===
+    if (handDetected) {
+      smoothOpenness += (handOpenness - smoothOpenness) * 0.25;
+      targetScale = 0.45 + smoothOpenness * 1.65;
+      targetSpread = smoothOpenness;
+      handLostTimer = 0;
+    } else {
+      handLostTimer += dt;
+      if (handLostTimer > 1.5) {
+        // 回到呼吸动画
+        breathPhase += dt * 0.6;
+        const breath = Math.sin(breathPhase) * 0.15;
+        smoothOpenness += (0.5 + breath - smoothOpenness) * 0.03;
+        targetScale = 0.45 + smoothOpenness * 1.65;
+        targetSpread = smoothOpenness;
+      }
+    }
+
+    // === 缩放与扩散平滑 ===
+    currentScale += (targetScale - currentScale) * 5 * dt;
+    currentSpread += (targetSpread - currentSpread) * 4 * dt;
+
+	  // ============ 颜色过渡 ============
+    if (colorLerp < 1) {
+      colorLerp = Math.min(1, colorLerp + dt * 3);
+      displayColor.copy(prevMainColor).lerp(mainColor, easeOutCubic(colorLerp));
+      updateAllColors();
+    }
+
+    // === 形状 morph ===
+    if (morphProgress < 1) {
+      morphProgress = Math.min(1, morphProgress + dt * 1.8);
+      const t = easeInOutCubic(morphProgress);
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        if (currentShape === 'volcano' && i >= STATIC_COUNT) continue; // 动态粒子自己管理
+        const i3 = i * 3;
+        positions[i3] = morphFrom[i3] + (basePositions[i3] - morphFrom[i3]) * t;
+        positions[i3+1] = morphFrom[i3+1] + (basePositions[i3+1] - morphFrom[i3+1]) * t;
+        positions[i3+2] = morphFrom[i3+2] + (basePositions[i3+2] - morphFrom[i3+2]) * t;
+      }
+    }
+
+    // === 更新粒子位置 ===
+    if (currentShape === 'volcano') {
+      updateVolcanoParticles(dt);
+    } else {
+      updateStaticParticles();
+    }
+
+    // === 材质动态属性 ===
+    const s = 0.035 + currentSpread * 0.035;
+    material.size += (s - material.size) * 4 * dt;
+    material.opacity += ((0.82 - currentSpread * 0.2) - material.opacity) * 3 * dt;
+
+    // === 自转 ===
+    const rotSpeed = handDetected ? 0.08 : 0.18;
+    groupRotationY += rotSpeed * dt;
+    particleGroup.rotation.y = groupRotationY;
+
+    // === 中心光晕 ===
+    const glowScale = 0.8 + currentScale * 0.7;
+    glowSphere.scale.setScalar(glowScale);
+    glowSphere.material.opacity = 0.15 + currentSpread * 0.25;
+
+    // === 星空微动 ===
+    stars.rotation.y += dt * 0.03;
+    stars.rotation.x += dt * 0.01;
+
+    // === 渲染 ===
+    geometry.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+
+    // === 更新手势指示器 ===
+    if (handDetected && Math.abs(smoothOpenness - (window._lastDisplayed || 0.5)) > 0.02) {
+      const pct = Math.round(smoothOpenness * 100);
+      gestureText.textContent = '手势强度: ' + pct + '%';
+      window._lastDisplayed = smoothOpenness;
+    }
+  }
+
+  function updateStaticParticles() {
+    const spreadFactor = currentSpread * 1.8;
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const i3 = i * 3;
+      if (morphProgress >= 1) {
+        const bx = basePositions[i3];
+        const by = basePositions[i3+1];
+        const bz = basePositions[i3+2];
+        const jx = jitterDirs[i3] * spreadFactor;
+        const jy = jitterDirs[i3+1] * spreadFactor;
+        const jz = jitterDirs[i3+2] * spreadFactor;
+        positions[i3] = bx * currentScale + jx;
+        positions[i3+1] = by * currentScale + jy;
+        positions[i3+2] = bz * currentScale + jz;
+      } else {
+        // morph 中，也应用缩放
+        const mx = positions[i3];
+        const my = positions[i3+1];
+        const mz = positions[i3+2];
+        const jx = jitterDirs[i3] * spreadFactor;
+        const jy = jitterDirs[i3+1] * spreadFactor;
+        const jz = jitterDirs[i3+2] * spreadFactor;
+        positions[i3] = mx * currentScale + jx;
+        positions[i3+1] = my * currentScale + jy;
+        positions[i3+2] = mz * currentScale + jz;
+      }
+    }
+  }
+
+  function updateVolcanoParticles(dt) {
+    const gravity = 2.2;
+    const peakY = 3.0 * 0.55;
+    const spreadFactor = currentSpread * 1.8;
+
+    // 静态山体粒子
+    for (let i = 0; i < STATIC_COUNT; i++) {
+      const i3 = i * 3;
+      let bx, by, bz;
+      if (morphProgress < 1) {
+        const t = easeInOutCubic(morphProgress);
+        bx = morphFrom[i3] + (basePositions[i3] - morphFrom[i3]) * t;
+        by = morphFrom[i3+1] + (basePositions[i3+1] - morphFrom[i3+1]) * t;
+        bz = morphFrom[i3+2] + (basePositions[i3+2] - morphFrom[i3+2]) * t;
+      } else {
+        bx = basePositions[i3];
+        by = basePositions[i3+1];
+        bz = basePositions[i3+2];
+      }
+      positions[i3] = bx * currentScale + jitterDirs[i3] * spreadFactor;
+      positions[i3+1] = by * currentScale + jitterDirs[i3+1] * spreadFactor * 0.3;
+      positions[i3+2] = bz * currentScale + jitterDirs[i3+2] * spreadFactor;
+    }
+
+    // 动态喷发粒子
+    for (let i = STATIC_COUNT; i < PARTICLE_COUNT; i++) {
+      const i3 = i * 3;
+      lifetimes[i] -= dt;
+
+      if (lifetimes[i] <= 0 || positions[i3+1] < -3.5) {
+        resetEruptionParticle(i, false);
+      }
+
+      // 物理更新
+      velocities[i3+1] -= gravity * dt;
+      positions[i3] += velocities[i3] * dt * currentScale;
+      positions[i3+1] += velocities[i3+1] * dt * currentScale;
+      positions[i3+2] += velocities[i3+2] * dt * currentScale;
+
+      // 扩散影响
+      positions[i3] += jitterDirs[i3] * spreadFactor * dt * 4;
+      positions[i3+2] += jitterDirs[i3+2] * spreadFactor * dt * 4;
+
+      // 根据生命周期调整颜色亮度
+      const lifeRatio = Math.max(0, lifetimes[i] / maxLifetimes[i]);
+      const brightness = 0.4 + lifeRatio * 0.6;
+      colors[i3] = displayColor.r * brightness;
+      colors[i3+1] = displayColor.g * brightness;
+      colors[i3+2] = displayColor.b * brightness;
+    }
+
+    geometry.attributes.color.needsUpdate = true;
+  }
+
+  // ============ 缓动函数 ============
+  function easeInOutCubic(t) {
+    return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+  }
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  // ============ 启动 ============
+  function init() {
+    generateShape('saturn');
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      positions[i*3] = basePositions[i*3];
+      positions[i*3+1] = basePositions[i*3+1];
+      positions[i*3+2] = basePositions[i*3+2];
+      morphFrom[i*3] = basePositions[i*3];
+      morphFrom[i*3+1] = basePositions[i*3+1];
+      morphFrom[i*3+2] = basePositions[i*3+2];
+    }
+    updateAllColors();
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+
+    initMediaPipe();
+    animate();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
